@@ -21,7 +21,7 @@
     },
     "prefer-stable": true,
     "require": {
-        "php": ">=8.4.1"
+        "php": ">=8.4"
     },
     "autoload": {
         "psr-4": {
