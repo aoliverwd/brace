@@ -31,6 +31,12 @@
     <testsuite name="exceptions">
       <directory>unit/exceptions</directory>
     </testsuite>
+    <testsuite name="regression">
+      <directory>unit/regression</directory>
+    </testsuite>
+    <testsuite name="safety">
+      <directory>unit/safety</directory>
+    </testsuite>
   </testsuites>
   <logging>
     <testdoxText outputFile="testdox.txt" />

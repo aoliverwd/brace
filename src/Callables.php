@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace Brace;
 
+use Stringable;
+use TypeError;
+
 trait Callables
 {
     /**
@@ -43,10 +46,27 @@ trait Callables
     private function callables(string $method, string $content): string
     {
         if (isset($this->callable_methods[$method])) {
-            return $this->callable_methods[$method](preg_replace(['/^"(.*?)"$/', "/^'(.*?)'$/"], '$1', $content));
+            $argument = preg_replace(['/^"(.*?)"$/', "/^'(.*?)'$/"], '$1', $content);
+
+            return $this->toString($this->callable_methods[$method]($argument));
         }
 
         return '';
+    }
+
+    /**
+     * Convert the return value of a callable or shortcode to a string
+     *
+     * @param mixed $value
+     * @return string
+     */
+    private function toString(mixed $value): string
+    {
+        if ($value === null || is_scalar($value) || $value instanceof Stringable) {
+            return (string) $value;
+        }
+
+        throw new TypeError(sprintf('Return value must be convertible to a string, %s returned', get_debug_type($value)));
     }
 
     /**

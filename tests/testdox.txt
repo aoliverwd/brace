@@ -80,6 +80,60 @@ iterator (ConditionTests\iterator)
  [x] Loop iteration ascending
  [x] Loop iteration descending
 
+Regression (RegressionTests\Regression)
+ [x] Output is unchanged with data set "plain"
+ [x] Output is unchanged with data set "missing variable"
+ [x] Output is unchanged with data set "zero and false"
+ [x] Output is unchanged with data set "empty array"
+ [x] Output is unchanged with data set "repeated tag"
+ [x] Output is unchanged with data set "braces in data stay literal"
+ [x] Output is unchanged with data set "alternatives"
+ [x] Output is unchanged with data set "filters"
+ [x] Output is unchanged with data set "array search"
+ [x] Output is unchanged with data set "inline condition"
+ [x] Output is unchanged with data set "escaped quotes"
+ [x] Output is unchanged with data set "inline iterator"
+ [x] Output is unchanged with data set "if true"
+ [x] Output is unchanged with data set "if false"
+ [x] Output is unchanged with data set "elseif"
+ [x] Output is unchanged with data set "and or"
+ [x] Output is unchanged with data set "blank lines in block"
+ [x] Output is unchanged with data set "nested blocks"
+ [x] Output is unchanged with data set "indented nested blocks"
+ [x] Output is unchanged with data set "each without as"
+ [x] Output is unchanged with data set "each key value"
+ [x] Output is unchanged with data set "each offset"
+ [x] Output is unchanged with data set "loops"
+ [x] Output is unchanged with data set "comments"
+ [x] Output is unchanged with data set "comment in block"
+ [x] Output is unchanged with data set "script outside blocks"
+ [x] Output is unchanged with data set "shortcodes"
+ [x] Output is unchanged with data set "shortcode in data"
+ [x] Output is unchanged with data set "callables"
+ [x] Output is unchanged with data set "count"
+ [x] Output is unchanged with data set "include"
+ [x] Output is unchanged with data set "include in blocks"
+ [x] Output is unchanged with data set "missing include"
+ [x] Output is unchanged with data set "page"
+ [x] Output is unchanged with data set "page without items"
+
+Safety (SafetyTests\Safety)
+ [x] Template syntax in data is not run with data set "if"
+ [x] Template syntax in data is not run with data set "else"
+ [x] Template syntax in data is not run with data set "each"
+ [x] Template syntax in data is not run with data set "nested"
+ [x] Template syntax in data is not run with data set "loop"
+ [x] Static methods in templates still run
+ [x] Data can not read other values
+ [x] Word press shortcodes do not run syntax in data
+ [x] Scripts follow block conditions
+ [x] Scripts repeat in each
+ [x] Settings apply inside blocks
+ [x] Long template lines
+ [x] Unexpected values do not crash
+ [x] Recursive includes are stopped
+ [x] Parser is usable after syntax error
+
 Shortcode (ConditionTests\Shortcode)
  [x] Shortcode
  [x] Shortcode include template

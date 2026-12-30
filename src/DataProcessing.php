@@ -83,10 +83,19 @@ trait DataProcessing
         foreach (explode('->', $input) as $thisVar) {
             if (is_array($dataset) && isset($dataset[$thisVar])) {
                 $dataset = $dataset[$thisVar];
-                $return = !empty($is_count) ? count($dataset) : $dataset;
+                $return = $dataset;
             } else {
                 return '';
             }
+        }
+
+        if (!empty($is_count)) {
+            // Values that can not be counted are treated as missing
+            if (!is_countable($return)) {
+                return '';
+            }
+
+            $return = count($return);
         }
 
         return $this->processFilter($filter, $return);
