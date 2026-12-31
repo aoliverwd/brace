@@ -130,6 +130,27 @@ Result:
 </html>
 ```
 
+## Security
+
+Brace does not make untrusted content safe on its own. Keep the following in mind:
+
+- **Output is not HTML-escaped.** Register a filter and use it for every untrusted value, for example `{{ name|esc }}`:
+
+    ```php
+    $brace->registerFilter('esc', fn($content) => htmlspecialchars((string) $content, ENT_QUOTES, 'UTF-8'));
+    ```
+
+- **Templates must be trusted.** A template can call any static PHP method, so never let users write templates.
+- **Do not build include names from user input.** Include paths may contain `../`.
+- **Shortcodes and `name()` calls inside data are still run.** If a value contains `[shortcode]` or `name()` text that matches a registered shortcode or callable, it is executed. Remove this syntax from untrusted values first.
+
+`{{ }}` syntax inside data values is shown as plain text. Two properties control related behaviour:
+
+| Property | Default | Purpose |
+| --- | --- | --- |
+| `$rescan_block_output` | `false` | Set to `true` to run `{{ }}` syntax held in data when it is displayed in a block, as earlier versions did. Unsafe with untrusted data. |
+| `$max_include_depth` | `500` | Number of nested includes allowed before a `SyntaxError` is thrown. |
+
 ## Next Steps
 
 [Getting Started](https://github.com/aoliverwd/brace/wiki/getting-started)

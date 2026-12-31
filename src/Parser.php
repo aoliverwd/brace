@@ -13,6 +13,7 @@ declare(strict_types=1);
 namespace Brace;
 
 use Brace\Exceptions\SyntaxError;
+use Throwable;
 
 /**
  * Core parser class
@@ -30,6 +31,16 @@ final class Parser
     public string $template_path = __DIR__ . '/';
     public string $template_ext = 'tpl';
 
+    /**
+     * Evaluate the output of if, each and loop blocks a second time. This is how earlier versions behaved.
+     * Leave disabled when data is not trusted: it lets template syntax inside data values run,
+     * including calls to static PHP methods.
+     */
+    public bool $rescan_block_output = false;
+
+    /** Maximum number of nested includes before a SyntaxError is thrown */
+    public int $max_include_depth = 500;
+
     /** Internal variables */
     private bool $is_comment_block = false;
     private string $block_content = '';
@@ -38,6 +49,7 @@ final class Parser
     private bool $is_js_script = false;
     private string $current_template = 'inline';
     private int $current_line = 0;
+    private int $include_depth = 0;
 
     /**
      * Holds the parsed output string
@@ -77,8 +89,13 @@ final class Parser
     public function parse(string $templates, array $dataset, bool $render = true): Parser
     {
         /** Process individual template files */
-        foreach (explode(',', trim($templates)) as $template_file) {
-            $this->processTemplateFile(trim($template_file) . '.' . $this->template_ext, $dataset, $render);
+        try {
+            foreach (explode(',', trim($templates)) as $template_file) {
+                $this->processTemplateFile(trim($template_file) . '.' . $this->template_ext, $dataset, $render);
+            }
+        } catch (Throwable $error) {
+            $this->resetState();
+            throw $error;
         }
 
         return $this;
@@ -94,8 +111,13 @@ final class Parser
      */
     public function parseInputString(string $input_string, array $dataset, bool $render): Parser
     {
-        foreach (explode("\n", $input_string) as $this_line) {
-            $this->processLine($this_line . "\n", $dataset, $render);
+        try {
+            foreach (explode("\n", $input_string) as $this_line) {
+                $this->processLine($this_line . "\n", $dataset, $render);
+            }
+        } catch (Throwable $error) {
+            $this->resetState();
+            throw $error;
         }
 
         return $this;
@@ -198,7 +220,7 @@ final class Parser
             $send_data = [array_merge($attributes ?: [], ['GLOBAL' => $dataset])];
 
             /** Execute function and return result */
-            return call_user_func_array($method, $send_data);
+            return $this->toString(call_user_func_array($method, $send_data));
         }
 
         /** Return shortcode syntax if method is not callable */
@@ -216,25 +238,22 @@ final class Parser
     private function processTemplateFile(string $template_name, array $dataset, bool $render): void
     {
         if (file_exists($this->template_path . $template_name)) {
-            /** Open template file */
-            $handle = fopen($this->template_path . $template_name, 'r');
+            /** Read whole lines, the file is closed again before any include is processed */
+            $lines = file($this->template_path . $template_name);
 
-            if (is_resource($handle)) {
+            if ($lines !== false) {
                 /** Set current template path and reset line counter */
                 $this->current_template = $this->template_path . $template_name;
                 $this->current_line = 0;
 
                 /** Run through each line */
-                while (($this_line = fgets($handle, 4096)) !== false) {
+                foreach ($lines as $this_line) {
                     /** Convert tabs to spaces */
                     $this_line = str_replace("\t", '    ', $this_line);
 
                     /** Process single line */
                     $this->processLine($this_line, $dataset, $render);
                 }
-
-                /** Close template file */
-                fclose($handle);
 
                 /** If block has not been closed */
                 if ($this->is_block) {
@@ -246,6 +265,59 @@ final class Parser
                 }
             }
         }
+    }
+
+    /**
+     * Process an included template, then restore the position in the current template
+     *
+     * @param string $template
+     * @param array<mixed> $dataset
+     * @param boolean $render
+     * @return void
+     */
+    private function processInclude(string $template, array $dataset, bool $render): void
+    {
+        if ($this->include_depth >= $this->max_include_depth) {
+            throw new SyntaxError(
+                message: sprintf('Includes are nested more than %d levels deep', $this->max_include_depth),
+                line: $this->current_line,
+                file: $this->current_template,
+            );
+        }
+
+        $parent_template = $this->current_template;
+        $parent_line = $this->current_line;
+        $this->include_depth += 1;
+
+        try {
+            $this->parse($template, $dataset, $render);
+        } finally {
+            $this->include_depth -= 1;
+        }
+
+        $this->current_template = $parent_template;
+        $this->current_line = $parent_line;
+    }
+
+    /**
+     * Check if line is the closing tag of the current block
+     */
+    private function isBlockEnd(string $this_line): bool
+    {
+        return rtrim($this_line) === str_repeat(' ', $this->block_spaces) . '{{end}}';
+    }
+
+    /**
+     * Output a processed line
+     */
+    private function outputLine(string $this_line, bool $render): void
+    {
+        if (!$render) {
+            $this->export_string[] = $this_line;
+            return;
+        }
+
+        echo $this_line;
     }
 
     // Check if line should be processed
@@ -281,6 +353,17 @@ final class Parser
         /** Check for start of inline JS tag */
         if (!$this->is_js_script && preg_match('/<script(.*?)>/', $this_line)) {
             $this->is_js_script = true;
+        }
+
+        // Script lines inside a block belong to the block, keep them as they are until the block is processed
+        if ($this->is_js_script && $this->is_block) {
+            if (!$this->isBlockEnd((string) preg_replace('/{{\s*end\s*}}/', '{{end}}', $this_line))) {
+                $this->block_content .= $this_line;
+                $this->is_js_script = !str_contains($this_line, '</script>');
+                return;
+            }
+
+            $this->is_js_script = false;
         }
 
         // Still process variables, in-line conditions and in-line iterators for items in script tag
@@ -374,15 +457,7 @@ final class Parser
 
                 /** Blank line */
                 $this_line = '';
-            } elseif (
-                $this->is_block
-                && rtrim((string) $this_line) === str_pad(
-                    '{{end}}',
-                    strlen('{{end}}') + $this->block_spaces,
-                    ' ',
-                    STR_PAD_LEFT,
-                )
-            ) {
+            } elseif ($this->is_block && $this->isBlockEnd((string) $this_line)) {
                 /** Process block */
                 $this_line = $this->processBlock($this->block_content, $this->block_condition, $dataset);
 
@@ -391,6 +466,12 @@ final class Parser
                 $this->block_content = '';
                 $this->is_block = false;
                 $this->block_spaces = 0;
+
+                /** Block content is already processed, evaluating it again would run template syntax held in data */
+                if (!$this->rescan_block_output) {
+                    $this->outputLine($this_line, $render);
+                    return;
+                }
             } elseif ($this->is_block) {
                 /** Add current line to block content */
                 $this->block_content .= $this_line;
@@ -404,7 +485,7 @@ final class Parser
                 foreach ($include_templates as $to_include) {
                     foreach (explode(' ', trim($to_include[2])) as $template) {
                         $template = $this->processVariables($template, $dataset);
-                        $this->parse($template, $dataset, $render);
+                        $this->processInclude($template, $dataset, $render);
                     }
                 }
 
@@ -424,7 +505,11 @@ final class Parser
                     $this_line = $is_wp_shortcode
                         ? str_replace(
                             $theShortcode[0],
-                            do_shortcode($this->processVariables($theShortcode[0], $dataset)),
+                            do_shortcode(
+                                $this->rescan_block_output
+                                    ? $this->processVariables($theShortcode[0], $dataset)
+                                    : $theShortcode[0],
+                            ),
                             $this_line,
                         )
                         : str_replace($theShortcode[0], $this->callShortcode($theShortcode[0], $dataset), $this_line);
@@ -444,13 +529,8 @@ final class Parser
             $this->is_js_script = false;
         }
 
-        // Check if line should not be rendered
-        if (!$render) {
-            $this->export_string[] = $this_line;
-            return;
-        }
-
-        echo $this_line;
+        // Return or render line
+        $this->outputLine((string) $this_line, $render);
     }
 
     /**
@@ -739,6 +819,8 @@ final class Parser
     private function processVariables(string $template_string, array $dataset): string
     {
         if (preg_match_all('/({{)\s*(.*?)\s*(}})/i', $template_string, $variables, PREG_SET_ORDER)) {
+            $replacements = [];
+
             foreach ($variables as $this_data_variable) {
                 $replace_string = $this_data_variable[0];
                 $processString = $this_data_variable[2];
@@ -768,13 +850,19 @@ final class Parser
                     $replace_variable = $this->processDataChain($processString, $dataset);
                 }
 
-                // Check if variable is an array and empty, replace with empty string
-                $replace_variable = is_array($replace_variable) && empty($replace_variable)
-                    ? ''
-                    : (is_array($replace_variable) ? $replace_variable : (string) $replace_variable);
+                // Arrays can not be displayed, replace with empty string
+                $replace_variable = is_array($replace_variable) ? '' : (string) $replace_variable;
 
-                // Replace variable in template string
-                $template_string = str_replace($replace_string, $replace_variable, $template_string);
+                if ($this->rescan_block_output) {
+                    $template_string = str_replace($replace_string, $replace_variable, $template_string);
+                } else {
+                    $replacements[$replace_string] ??= $replace_variable;
+                }
+            }
+
+            // Replace all variables at once so that a value can not be altered by a later variable
+            if ($replacements) {
+                $template_string = strtr($template_string, $replacements);
             }
         }
 
@@ -938,36 +1026,32 @@ final class Parser
     }
 
     /**
-     * Create a new parser instance with registered filters, callable methods, and shortcode methods.
+     * Create a parser instance for block content. Settings, filters, callable methods
+     * and shortcode methods are shared, the parsing state is not.
      *
      * @return Parser
      */
     private function newParserInstance(): Parser
     {
-        $parser = new Parser();
-        $parser->template_path = $this->template_path;
-
-        /** Register filters on new parser instance */
-        if ($this->filters) {
-            foreach ($this->filters as $name => $callable) {
-                $parser->registerFilter($name, $callable);
-            }
-        }
-
-        /** Register callable methods on new parser instance */
-        if ($this->callable_methods) {
-            foreach ($this->callable_methods as $name => $callable) {
-                $parser->registerCallable($name, $callable);
-            }
-        }
-
-        /** Register shortcode methods on new parser instance */
-        if ($this->shortcode_methods) {
-            foreach ($this->shortcode_methods as $name => $callable) {
-                $parser->regShortcode($name, $callable);
-            }
-        }
+        $parser = clone $this;
+        $parser->export_string = [];
+        $parser->current_template = 'inline';
+        $parser->current_line = 0;
+        $parser->resetState();
 
         return $parser;
+    }
+
+    /**
+     * Reset block, comment and script state
+     */
+    private function resetState(): void
+    {
+        $this->is_comment_block = false;
+        $this->is_js_script = false;
+        $this->is_block = false;
+        $this->block_content = '';
+        $this->block_condition = [];
+        $this->block_spaces = 0;
     }
 }
